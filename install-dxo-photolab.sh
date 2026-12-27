@@ -94,6 +94,8 @@ warn() { printf '\033[1;33m[dxo] WARNING:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[dxo] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 export WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all
+# Wine must not create its own menu entry for PhotoLab: it would bypass the launcher
+export WINEDLLOVERRIDES="winemenubuilder.exe=d${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
 MARK="$PREFIX/.dxo-install"
 
 winpath() { winepath -w "$1" 2>/dev/null; }
@@ -187,7 +189,11 @@ step_system() {
         log "  WineHQ repository already configured"
     else
         sudo mkdir -pm755 /etc/apt/keyrings
-        sudo curl -fsSL -o /etc/apt/keyrings/winehq-archive.key https://dl.winehq.org/wine-builds/winehq.key
+        # apt ignores a text (armoured) key named .key ("unsupported filetype"): store it as binary
+        command -v gpg >/dev/null || "${apt[@]}" install gpg </dev/null
+        fetch https://dl.winehq.org/wine-builds/winehq.key "$WORK/winehq.asc"
+        gpg --batch --yes --dearmor -o "$WORK/winehq.gpg" "$WORK/winehq.asc"
+        sudo install -m644 "$WORK/winehq.gpg" /etc/apt/keyrings/winehq-archive.key
         sudo curl -fsSL -o "/etc/apt/sources.list.d/winehq-$codename.sources" \
             "https://dl.winehq.org/wine-builds/ubuntu/dists/$codename/winehq-$codename.sources"
     fi
@@ -210,6 +216,11 @@ step_system() {
     fi
     # winbind: ntlm_auth, needed for PhotoLab to talk to its export engine (WCF)
     "${apt[@]}" install winbind cabextract 7zip zstd unzip curl binutils python3-venv </dev/null
+    # ntsync: Windows synchronisation in the kernel, used by Wine when /dev/ntsync exists
+    if [[ ! -e /dev/ntsync ]] && sudo modprobe ntsync 2>/dev/null; then
+        echo ntsync | sudo tee /etc/modules-load.d/ntsync.conf >/dev/null
+        log "  ntsync enabled"
+    fi
 }
 
 install_local_wine() {
@@ -259,7 +270,8 @@ check_tools() {
 }
 
 step_prefix() {
-    wineboot -u
+    # no question about Wine-Mono/Gecko: the real .NET 4.8 is installed next
+    WINEDLLOVERRIDES="mscoree=d;mshtml=d;$WINEDLLOVERRIDES" wineboot -u
     wwait
 }
 
