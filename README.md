@@ -3,9 +3,20 @@
 `install-dxo-photolab.sh` installs DxO PhotoLab under Wine on Ubuntu or Linux Mint, with all the fixes it needs.
 
 > **Tested upstream:** Ubuntu 26.04 LTS, NVIDIA GeForce RTX 5070 Ti (driver 580), Wine Staging 11.19, DxO PhotoLab 9.13.1.
-> **Tested in this fork:** Linux Mint 27, Lenovo laptop with AMD Radeon 780M and NVIDIA GeForce RTX 4060 Laptop GPU, private Wine Staging 11.19, DxO PhotoLab 10.4.
+> **Tested in [rschr's fork](https://github.com/rschr/DxO-PhotoLab-Wine):** Linux Mint 27, Lenovo laptop with AMD Radeon 780M and NVIDIA GeForce RTX 4060 Laptop GPU, private Wine Staging 11.19, DxO PhotoLab 10.4.
+> **Tested in this fork:** Kubuntu 26.04 LTS (KDE Plasma, Wayland), AMD Radeon RX 9070 XT and the integrated GPU of a Ryzen 7 9700X, five monitors, private Wine Staging 11.19, DxO PhotoLab 10.4.
 
-This is a fork of [Furlot/Dxo-Photolab-Wine](https://github.com/Furlot/Dxo-Photolab-Wine) with the fixes from [chawkinsuf/Dxo-Photolab-Wine](https://github.com/chawkinsuf/Dxo-Photolab-Wine) (`concrt140`, Kerberos, menu icon). Changes in this fork:
+This is a fork of [rschr/DxO-PhotoLab-Wine](https://github.com/rschr/DxO-PhotoLab-Wine) that adds **support for AMD cards**:
+
+- AMD cards with Mesa's Vulkan driver (RADV): the card with the most video memory is found and used, an integrated AMD GPU is hidden from Wine.
+- New step `multimon`: a maximised window no longer stutters with several monitors.
+- New step `tahoma`: no more jagged interface text at 100 %.
+- The folder list is no longer empty after a cold start.
+- Fixes for the WineHQ key on Ubuntu 26.04, Wine's own menu entry and the Mono/Gecko questions. `ntsync` is enabled.
+
+NVIDIA cards are handled as before, but haven't been tested with these changes.
+
+It builds on rschr's work, which is itself a fork of [Furlot/Dxo-Photolab-Wine](https://github.com/Furlot/Dxo-Photolab-Wine) with the fixes from [chawkinsuf/Dxo-Photolab-Wine](https://github.com/chawkinsuf/Dxo-Photolab-Wine) (`concrt140`, Kerberos, menu icon). Changes made there:
 
 - Linux Mint support: the WineHQ repository is chosen by `UBUNTU_CODENAME`, and an existing WineHQ repository is reused.
 - A private copy of Wine Staging 11.19 by default (see below), so the system Wine can be updated.
@@ -27,6 +38,7 @@ The script's version is shown by `./install-dxo-photolab.sh --version`, at the t
 | "DxO Hub" window (news and tips, WebView2) | ⚠️ works, but can stay blank when first opened: close it and open it again from the menu |
 | Licence stays activated with several disks | ✅ (see [Activation and disks](#activation-and-disks)) |
 | Display colour profile | ⚠️ sRGB by default, one profile for all screens (see [Display colour profile](#display-colour-profile-patch-mscms)). With `--system-wine`, "The current device's ICC profile is invalid" appears at start: harmless, click OK. |
+| AMD cards (AI masks, DeepPRIME 3 and XD3 on the GPU) | ✅ tested on an RX 9070 XT (see [AMD cards](#amd-cards)) |
 | PhotoLab 10.4: AI masks, DeepPRIME 3 and XD3 on the GPU | ✅ (see [Speed](#speed) and [Laptops with two GPUs](#laptops-with-two-gpus)) |
 
 ### Speed
@@ -40,6 +52,16 @@ Measured with PhotoLab 10.4 on an RTX 4060 Laptop GPU, same files and settings, 
 
 DeepPRIME 3 runs at almost native speed. DeepPRIME XD3 takes about twice as long, although the GPU is fully busy, probably because vkd3d-proton translates some of the operations its heavier network uses less efficiently than native DirectML drivers.
 
+### AMD cards
+
+The script uses an AMD card when no NVIDIA driver is found. If there are several, for example a Radeon next to a Ryzen's integrated GPU, it picks the one with the most video memory. The launcher then shows Wine only Mesa's AMD driver and, through `MESA_VK_DEVICE_SELECT`, only this card. `nvtop` shows which GPU works during an export.
+
+On an RX 9070 XT, a batch of 11 images with DeepPRIME XD3 took 5.9 s per image. vkd3d-proton 3.2 was no faster (6.0 s), and the images were identical, so 3.0.1 stays the default.
+
+After changing the graphics card: `./install-dxo-photolab.sh --skip-system --redo gpu-dxcore,launcher`.
+
+OpenCL through Mesa's rusticl isn't used: it made PhotoLab worse in a test.
+
 ### Laptops with two GPUs
 
 PhotoLab lists the GPU as **"ATI Radeon HD 5600 Series"**. That's the placeholder name Wine's OpenGL layer gives a GPU it doesn't recognise: OpenGL runs on the integrated GPU (here an AMD Radeon 780M), and PhotoLab takes its list of GPUs from that layer. The AI computation itself runs through Vulkan, which the launcher limits to the NVIDIA card, so select that entry: `nvidia-smi dmon -s u` shows the NVIDIA card at full load during exports. Routing OpenGL to the NVIDIA card as well (PRIME render offload) might fix the name, but hasn't been tested.
@@ -51,7 +73,7 @@ Once, after two exports, the processing engine stopped answering: the next image
 ## Requirements
 
 - Ubuntu 26.04 or a distribution based on it (Linux Mint 27), and an account with `sudo`.
-- A GPU with a working Vulkan driver. Only NVIDIA with the proprietary driver has been tested.
+- A GPU with a working Vulkan driver. Tested with NVIDIA's proprietary driver and with Mesa on AMD.
 - The PhotoLab installer `DxO_PhotoLab*_Setup.exe`, downloaded from DxO's website. The trial version is fine.
 - About 6 GB of disk space and an Internet connection.
 
@@ -73,7 +95,7 @@ sudo apt install -y winbind cabextract 7zip zstd unzip curl binutils python3-ven
 | `binutils` | The `strings` command, used to list the WinML classes. |
 | `python3-venv` | Isolated Python environment for `fonttools` (font preparation). |
 
-The NVIDIA driver must already be installed, with its Vulkan and OpenCL libraries.
+NVIDIA: the driver must already be installed, with its Vulkan and OpenCL libraries. AMD: Mesa's Vulkan driver (`mesa-vulkan-drivers`) is enough.
 
 ### Wine
 
@@ -104,7 +126,7 @@ sudo apt update
 
 ## Installation
 
-Download [`install-dxo-photolab.sh`](https://github.com/rschr/DxO-PhotoLab-Wine/releases/latest/download/install-dxo-photolab.sh) from the latest release, or clone this repository.
+Download [`install-dxo-photolab.sh`](https://github.com/NightMeer/DxO-PhotoLab-Wine/releases/latest/download/install-dxo-photolab.sh) from the latest release, or clone this repository.
 
 Run the script in a **real terminal**, because `sudo` must be able to ask for the password. In the folder with the script:
 
@@ -159,7 +181,7 @@ The log is in `~/.cache/dxo-photolab-install/install.log`.
 
 | Step | Fix |
 |---|---|
-| `gpu-dxcore` | A patched copy of Wine's `dxcore.dll` is put in PhotoLab's folder and loaded as a native DLL. In it, `IsAttributeSupported` answers "yes", unknown properties are 0, and `QueryState`/`SetState` handle the video memory budget. The reported video memory is set to the card's (`HKCU\Software\Wine\Direct3D\VideoMemorySize`, read with `nvidia-smi`). Without this, PhotoLab offers only the CPU for AI, and OpenCL is unavailable. |
+| `gpu-dxcore` | A patched copy of Wine's `dxcore.dll` is put in PhotoLab's folder and loaded as a native DLL. In it, `IsAttributeSupported` answers "yes", unknown properties are 0, and `QueryState`/`SetState` handle the video memory budget. The reported video memory is set to the card's (`HKCU\Software\Wine\Direct3D\VideoMemorySize`, read with `nvidia-smi`, or from the kernel for AMD cards). Without this, PhotoLab offers only the CPU for AI, and OpenCL is unavailable. |
 | `winml` | The WinRT classes of `Microsoft.AI.MachineLearning.dll` are declared in the registry (`HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId`). |
 | `patch-bootstrap` | `Microsoft.WindowsAppRuntime.Bootstrap.dll` is patched so `MddBootstrapInitialize*` report success (the Windows App SDK can't initialise under Wine). The original is kept as `.orig`. |
 | `user-settings` | In `user.config`, `UseWindowsMLAccelerationWhenAvailable=False`, and the language when the file is created. With `patch-bootstrap`, this makes PhotoLab use **ONNX Runtime** for AI. The other engine, WinML, can't load its models under Wine, and RAW files no longer display (error `0x80004001`). |
@@ -169,6 +191,8 @@ The log is in `~/.cache/dxo-photolab-install/install.log`.
 | Step | Fix |
 |---|---|
 | `ui` | GPU acceleration of the WPF interface disabled (otherwise menus are black). ClearType smoothing on. The Selawik font, renamed "Segoe UI", replaces Windows' interface font. |
+| `tahoma` | Wine's Tahoma contains bitmap glyphs for small sizes, which look jagged and badly spaced at 100 %. They are removed, so the outlines are used. A real Tahoma is left alone. The original is kept as `.orig`. Not with `--system-wine`. |
+| `multimon` | Sets `EnableMultiMonitorDisplayClipping=true` in `DxO.PhotoLab.exe.config` ([Microsoft's documentation](https://learn.microsoft.com/dotnet/framework/migration-guide/mitigation-wpf-window-rendering)). A maximised window reaches a few pixels onto neighbouring monitors, and WPF then draws the whole window once per monitor. The original is kept as `.orig`. `python3 ~/.local/share/dxo-photolab/multimon-clipping.py --revert` undoes it. |
 | `patch-codepack` | In `Microsoft.WindowsAPICodePack.dll`, `UnregisterApplicationRecovery` no longer does anything: `kernel32!UnregisterApplicationRecoveryCallback` doesn't exist in Wine, and PhotoLab crashed on exit. The change is made with Mono.Cecil, using a .NET 8 SDK downloaded into the cache. The original is kept as `.orig`. |
 | `patch-dpi` | In the manifest embedded in `DxO.PhotoLab.exe`, DPI awareness "per monitor" becomes "system". The original is kept as `.orig`. With `DXO_DPI` set, the DPI is written to both places Wine reads it from (`HKCU\Control Panel\Desktop` and `HKLM\System\CurrentControlSet\Hardware Profiles\Current\Software\Fonts`, value `LogPixels`). See below. |
 | `patch-mscms` | In the private Wine's `mscms.dll`, the three functions PhotoLab uses to find the display's colour profile (`WcsGetUsePerUserProfiles`, `WcsGetDefaultColorProfileSize`, `WcsGetDefaultColorProfile`) name the file `DxO Display.icm`. Wine doesn't implement them, and PhotoLab reported an invalid ICC profile at every start. The original is kept as `.orig`. Not with `--system-wine`. See below. |
@@ -201,6 +225,8 @@ The profile applies to all screens. Don't do this if your desktop already conver
 |---|---|
 | `PATH=…/wine-11.19/bin:$PATH` | Use the private Wine copy (not with `--system-wine`). |
 | `VK_DRIVER_FILES=…/nvidia_icd.json` | Let Wine see only the NVIDIA card. Otherwise `llvmpipe` (a software GPU) is used by the AI engine. On laptops with two GPUs, this also hides the integrated one. |
+| `VK_DRIVER_FILES=…/radeon_icd.json`, `MESA_VK_DEVICE_SELECT=1002:…!` | The same for AMD: only Mesa's AMD driver, and of its GPUs only the chosen one. |
+| Warm-up | On a cold start, Wine gets 10 s to set up its drives before PhotoLab starts, or the folder list can stay empty. `DXO_WARMUP=5` changes the time. |
 | `KRB5CCNAME=FILE:~/.wine-dxo/.no-kerberos-ccache` | Empty Kerberos cache (the file doesn't exist). With a valid Kerberos ticket (`klist`), Wine tries Kerberos for `host/localhost`, then the fallback to NTLM fails (`SEC_E_BUFFER_TOO_SMALL`): PhotoLab can't reach its export engine, and export hangs. Without a ticket, Wine uses NTLM directly. |
 | `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--no-sandbox --disable-gpu --disable-gpu-compositing"` | WebView2's browser crashes under Wine without these options. |
 | `fix-user-config.py` | Sets `UseWindowsMLAccelerationWhenAvailable=False` again at every start. |
@@ -219,7 +245,7 @@ The menu entry uses PhotoLab's own icon and `StartupWMClass=dxo.photolab.exe`, s
 
 ## Updates
 
-**This script, from 1.0.0:** [download](https://github.com/rschr/DxO-PhotoLab-Wine/releases/latest/download/install-dxo-photolab.sh) the new version, close PhotoLab and run it once. It adds the step `patch-mscms` and renews the launcher:
+**This script, from 1.0.0:** [download](https://github.com/NightMeer/DxO-PhotoLab-Wine/releases/latest/download/install-dxo-photolab.sh) the new version, close PhotoLab and run it once. It adds the new steps and renews the launcher:
 
 ```bash
 chmod +x install-dxo-photolab.sh
@@ -232,7 +258,7 @@ If you have several disks, PhotoLab may ask to be activated **one more time** af
 
 ```bash
 ./install-dxo-photolab.sh --skip-system --setup ~/Downloads/DxO_PhotoLab10_Setup.exe \
-    --redo photolab,gpu-dxcore,winml,patch-bootstrap,patch-codepack,patch-dpi,user-settings,launcher
+    --redo photolab,gpu-dxcore,winml,multimon,patch-bootstrap,patch-codepack,patch-dpi,user-settings,launcher
 ```
 
 **Wine:** with the private copy, system Wine updates don't affect PhotoLab. With `--system-wine`, Wine is held at 11.19; if you release it and the notification "GPU acceleration disabled" appears, the new Wine is no longer compatible with `patch_dxcore.py`.
@@ -248,6 +274,9 @@ If you have several disks, PhotoLab may ask to be activated **one more time** af
 | "The current device's ICC profile is invalid" at start | `./install-dxo-photolab.sh --skip-system --redo patch-mscms` (not with `--system-wine`). If you replaced `DxO Display.icm`, PhotoLab doesn't accept that file: delete it and run the same command. |
 | Images stuck on "Loading, please wait..." | Prefix installed before this fix: `./install-dxo-photolab.sh --skip-system --redo vcrun2022`. |
 | Installation fails (PhotoLab 10) | Look for "MSI action left active" warnings in the log, and in `~/.cache/dxo-photolab-install/setup-extract/msi.log`. |
+| Stutter in a maximised window with several monitors | After a PhotoLab update: `./install-dxo-photolab.sh --skip-system --redo multimon`. |
+| Folder list empty after the start | Raise the warm-up time: `DXO_WARMUP=20 dxo-photolab`. |
+| "no AMD card or no radeon_icd*.json found" | `sudo apt install mesa-vulkan-drivers`, then `./install-dxo-photolab.sh --skip-system --redo launcher`. |
 | Wine processes stuck | `PATH=~/.local/share/dxo-photolab/wine-11.19/bin:$PATH WINEPREFIX=~/.wine-dxo wineserver -k` |
 
 ## Uninstalling
@@ -261,6 +290,10 @@ rm -f ~/.local/bin/dxo-photolab ~/.local/share/applications/dxo-photolab.desktop
 ```
 
 ## Changes
+
+### 1.1.0-amd3 (2026-12-27)
+
+Based on 1.1.0. AMD support, the steps `tahoma` and `multimon`, the warm-up on a cold start and the setup fixes listed [above](#dxo-photolab-on-linux-wine).
 
 ### 1.1.0 (2026-12-24)
 
@@ -281,5 +314,5 @@ First versioned release of this fork.
 ## About this fork
 
 The changes in this fork were made with the help of an AI assistant (Claude, by Anthropic)
-and reviewed and tested by me on the setup listed above. Read the script before running it,
+and tested on the setups listed above. Read the script before running it,
 as you would with any script that uses sudo.

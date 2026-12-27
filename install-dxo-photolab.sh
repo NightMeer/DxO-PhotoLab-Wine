@@ -11,7 +11,7 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------- versions
-SCRIPT_VERSION="1.1.0"
+SCRIPT_VERSION="1.1.0-amd3"
 default_lang() {  # PhotoLab UI language from the desktop locale; anything else -> en-US
     case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
         de*) echo de-DE ;; fr*) echo fr-FR ;; es*) echo es-ES ;;
