@@ -5,6 +5,7 @@
 # This fork tested: Linux Mint 27, RTX 4060 Laptop GPU (hybrid with AMD), PhotoLab 10.4.
 # README.md explains every step.
 #
+# AMD tested: Kubuntu 26.04, Radeon RX 9070 XT next to a Ryzen's integrated GPU, PhotoLab 10.4.
 # The script resumes where it stopped: each finished step is marked in
 # <prefix>/.dxo-install/. Use --redo to run steps again.
 set -euo pipefail
@@ -146,6 +147,26 @@ ubuntu_codename() {
 winehq_installed() {  # true if any WineHQ Wine package is installed (provides Wine's library dependencies)
     grep -q '^install ok installed' <<< "$(dpkg-query -W -f='${Status} ${Package}\n' \
         wine-stable wine-staging wine-devel 2>/dev/null || true)"
+}
+
+amd_gpu() {  # "vendor:device MiB" of the AMD card with the most video memory (dedicated before integrated)
+    local dev id best="" max=0 mem
+    for dev in "${DXO_SYSFS:-/sys/class/drm}"/card[0-9]*/device; do
+        [[ -r "$dev/vendor" && -r "$dev/device" && -r "$dev/mem_info_vram_total" ]] || continue
+        [[ "$(<"$dev/vendor")" == 0x1002 ]] || continue
+        mem=$(( $(<"$dev/mem_info_vram_total") / 1048576 ))
+        id=$(<"$dev/device")
+        if (( mem > max )); then max=$mem; best="1002:${id#0x}"; fi
+    done
+    [[ -n "$best" ]] && printf '%s %s\n' "$best" "$max"
+}
+
+amd_icd() {  # 64-bit manifest of Mesa's AMD Vulkan driver (its name depends on the Mesa packaging)
+    local f
+    for f in "${DXO_ICD_DIR:-/usr/share/vulkan/icd.d}"/radeon_icd{,.x86_64}.json; do
+        [[ -f "$f" ]] && { printf '%s\n' "$f"; return 0; }
+    done
+    return 1
 }
 
 # ---------------------------------------------------------------- steps
@@ -476,6 +497,7 @@ step_gpu_dxcore() {
     wreg 'HKCU\Software\Wine\DllOverrides' /v dxcore /t REG_SZ /d native,builtin
     # video memory reported by wined3d/DXCore (otherwise Wine reports ~165 MB)
     vram=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 || true)
+    [[ "$vram" =~ ^[0-9]+$ ]] || { vram=$(amd_gpu || true); vram=${vram##* }; }
     [[ "$vram" =~ ^[0-9]+$ ]] || vram=8192
     log "  reported video memory: $vram MB"
     wreg 'HKCU\Software\Wine\Direct3D' /v VideoMemorySize /t REG_SZ /d "$vram"
@@ -941,6 +963,15 @@ step_launcher() {
     if [[ -f /usr/share/vulkan/icd.d/nvidia_icd.json ]]; then
         # otherwise llvmpipe (software GPU) is seen first and used as the "WARP" device by the AI engine
         vk='export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json'
+    else
+        local gpu icd
+        gpu=$(amd_gpu || true); icd=$(amd_icd || true)
+        [[ -n "$gpu" && -n "$icd" ]] || die "no AMD card or no radeon_icd*.json found (package mesa-vulkan-drivers?)"
+        # only Mesa's AMD driver (hides llvmpipe), and of its devices only this card ("!": hide the
+        # integrated GPU, which uses the same driver)
+        vk="export VK_DRIVER_FILES=$icd
+export MESA_VK_DEVICE_SELECT='${gpu%% *}!'"
+        log "  AMD card ${gpu%% *}, Vulkan driver $icd"
     fi
     [[ $USE_SYSTEM_WINE -eq 0 ]] && winepath_line="export PATH=\"$WINE_DIR/bin:\$PATH\""
     name=$(basename "$(appdir)")
