@@ -1108,6 +1108,7 @@ $winepath_line
 export WINEPREFIX="$PREFIX"
 export WINEDEBUG=-all DXVK_LOG_LEVEL=none VKD3D_DEBUG=none
 $vk
+COLD=1; pgrep -u "\$(id -u)" -x wineserver >/dev/null && COLD=
 # Kerberos: with a valid ticket, Wine's Kerberos -> NTLM negotiation fails
 # (SEC_E_BUFFER_TOO_SMALL) and export hangs. Empty cache: NTLM directly.
 export KRB5CCNAME="FILE:$PREFIX/.no-kerberos-ccache"
@@ -1138,6 +1139,10 @@ Try again, or start it anyway with: DXO_SKIP_DISK_CHECK=1 dxo-photolab"
     zenity --error --no-markup --width=520 --title="DxO PhotoLab" --text="\$MSG" 2>/dev/null \\
         || notify-send -u critical "DxO PhotoLab" "\$MSG" 2>/dev/null || true
     exit 1
+fi
+# Cold start: let Wine's drive service come up first, or the folder list stays empty.
+if [ -n "\$COLD" ]; then
+    wineserver -p60; wine cmd /c "dir C:\\ & dir Z:\\ " >/dev/null 2>&1; sleep "\${DXO_WARMUP:-10}"
 fi
 cd "\$APP" && exec wine DxO.PhotoLab.exe "\$@"
 EOF
