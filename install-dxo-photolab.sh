@@ -39,7 +39,7 @@ LIBDIR="$HOME/.local/share/dxo-photolab"
 WINE_DIR=""
 
 STEPS=(prefix dotnet48 vcrun2022 winetricks-misc photolab webview2 dxvk-vkd3d gpu-dxcore winml ui
-       patch-bootstrap patch-codepack patch-dpi patch-mscms user-settings launcher)
+       tahoma multimon patch-bootstrap patch-codepack patch-dpi patch-mscms user-settings launcher)
 
 usage() {
     cat <<EOF
@@ -585,6 +585,119 @@ PY
     wreg "$fk" /v "Segoe UI Semilight (TrueType)" /d segoeuisl.ttf
 }
 
+step_tahoma() {
+    # Wine's Tahoma contains bitmap glyphs for 8-13, 15 and 16 px: at 100 % PhotoLab shows them, jagged
+    # and badly spaced. They are removed, so the outlines are used. Any other Tahoma is left alone.
+    local venv="$WORK/venv" dir
+    dir="$(dirname "$(dirname "$(readlink -f "$(command -v wine)")")")/share/wine/fonts"
+    [[ $USE_SYSTEM_WINE -eq 0 ]] || { log "  skipped with --system-wine"; return 0; }
+    [[ -x "$venv/bin/python" ]] || python3 -m venv "$venv"
+    "$venv/bin/pip" -q install "fonttools==$FONTTOOLS_VERSION"
+    cat > "$WORK/tahoma_outlines.py" <<'PY'
+import os, shutil, sys
+from fontTools.ttLib import TTFont
+for name in ("tahoma.ttf", "tahomabd.ttf"):
+    path = os.path.join(sys.argv[1], name)
+    if not os.path.exists(path):
+        print(f"  {name} not present"); continue
+    font = TTFont(path)
+    if "EBDT" not in font:
+        print(f"  {name}: no bitmap glyphs, unchanged"); continue
+    for tag in ("EBDT", "EBLC", "EBSC", "BDF "):
+        if tag in font:
+            del font[tag]
+    if "gasp" in font:  # smooth at every size
+        font["gasp"].gaspRange = {65535: 0x000F}
+        font["gasp"].version = 1
+    shutil.copy2(path, path + ".orig")
+    font.save(path + ".new")
+    os.replace(path + ".new", path)
+    print(f"  {name}: bitmap glyphs removed")
+PY
+    "$venv/bin/python" -I "$WORK/tahoma_outlines.py" "$dir"
+}
+
+step_multimon() {
+    # A maximised window reaches a few pixels onto neighbouring monitors, and WPF then draws the
+    # whole window once per monitor: slow with software rendering. Microsoft's switch limits it.
+    cat > "$LIBDIR/multimon-clipping.py" <<'PY'
+#!/usr/bin/env python3
+"""PhotoLab under Wine: no more stutter in a maximised window with several monitors.
+
+If a maximised window reaches even one pixel onto a neighbouring monitor, WPF draws the WHOLE
+window once per monitor it touches. Microsoft's switch EnableMultiMonitorDisplayClipping=true
+limits the drawing to each monitor:
+https://learn.microsoft.com/dotnet/framework/migration-guide/mitigation-wpf-window-rendering
+
+Usage:  python3 multimon-clipping.py            switch it on
+        python3 multimon-clipping.py --status   only show the state
+        python3 multimon-clipping.py --revert   restore the original
+Run it again after a PhotoLab update (the update replaces the file).
+"""
+import glob, os, re, shutil, sys
+import xml.etree.ElementTree as ET
+
+KEY = "EnableMultiMonitorDisplayClipping"
+ADD = f'<add key="{KEY}" value="true" />'
+prefix = os.environ.get("WINEPREFIX") or os.path.expanduser("~/.wine-dxo")
+found = sorted(glob.glob(os.path.join(glob.escape(prefix), "drive_c/Program Files/DxO/DxO PhotoLab */DxO.PhotoLab.exe.config")))
+if not found:
+    sys.exit(f"DxO.PhotoLab.exe.config not found in {prefix}")
+
+
+def state(raw):
+    for e in ET.fromstring(raw).findall("./appSettings/add"):
+        if e.get("key") == KEY:
+            return e.get("value")
+    return None
+
+
+def patched(text):
+    # blank out comments (same length), so only real elements are found
+    seen = re.sub(r"<!--.*?-->", lambda m: " " * len(m.group()), text, flags=re.S)
+    m = re.search(rf'<add\b[^>]*\bkey\s*=\s*"{KEY}"[^>]*?/?>', seen)
+    if m:
+        return text[:m.start()] + (ADD if m.group().endswith("/>") else ADD[:-3] + ">") + text[m.end():]
+    m = re.search(r"<appSettings\b[^>]*?(/?)>", seen)
+    if m and m.group(1):
+        head = m.group()[:-2].rstrip()
+        return text[:m.start()] + f"{head}>\n    {ADD}\n  </appSettings>" + text[m.end():]
+    if m:
+        return text[:m.end()] + f"\n    {ADD}" + text[m.end():]
+    end = seen.rindex("</configuration>")
+    return text[:end] + f"  <appSettings>\n    {ADD}\n  </appSettings>\n" + text[end:]
+
+
+for path in found:
+    backup = path + ".orig"
+    raw = open(path, "rb").read()
+    print(path)
+    if "--status" in sys.argv:
+        print("  switch:", state(raw) or "not set")
+        continue
+    if "--revert" in sys.argv:
+        if os.path.exists(backup):
+            os.replace(backup, path)
+            print("  original restored")
+        else:
+            print("  no backup, nothing changed")
+        continue
+    if state(raw) == "true":
+        print("  already on")
+        continue
+    enc = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig" if raw[:3] == b"\xef\xbb\xbf" else "utf-8"
+    new = patched(raw.decode(enc)).encode(enc)
+    if state(new) != "true":
+        sys.exit("  stopped: unexpected file layout, nothing changed")
+    shutil.copy2(path, backup)
+    tmp = path + ".new"
+    open(tmp, "wb").write(new)
+    os.replace(tmp, path)
+    print("  switched on (backup: DxO.PhotoLab.exe.config.orig)")
+PY
+    python3 -I "$LIBDIR/multimon-clipping.py"
+}
+
 step_patch_bootstrap() {
     # The Windows App SDK can't initialise under Wine. The bootstrapper is made to report
     # success, so PhotoLab can use the ONNX AI engine (see step user-settings).
@@ -1095,6 +1208,8 @@ run_step dxvk-vkd3d      step_dxvk_vkd3d
 run_step gpu-dxcore      step_gpu_dxcore
 run_step winml           step_winml
 run_step ui              step_ui
+run_step tahoma          step_tahoma
+run_step multimon        step_multimon
 run_step patch-bootstrap step_patch_bootstrap
 run_step patch-codepack  step_patch_codepack
 run_step patch-dpi       step_patch_dpi
