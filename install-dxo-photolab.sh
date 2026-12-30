@@ -1080,7 +1080,23 @@ step_user_settings() {
     python3 -I "$LIBDIR/fix-user-config.py" "$PREFIX" "$DXO_LANG"
 }
 
+remove_wine_associations() {
+    # File types Wine registered for this prefix (before winemenubuilder was disabled): they start
+    # the system's Wine, which would convert the prefix to its own version
+    local apps="$HOME/.local/share/applications" f n=0
+    for f in "$apps"/wine-extension-*.desktop "$apps"/wine-protocol-*.desktop; do
+        [[ -f "$f" ]] || continue
+        grep -qF "\"WINEPREFIX=$PREFIX\"" "$f" || continue
+        rm -f "$f"; n=$((n + 1))
+    done
+    if (( n > 0 )); then
+        log "  removed $n file associations made by Wine"
+        update-desktop-database "$apps" 2>/dev/null || true
+    fi
+}
+
 step_launcher() {
+    remove_wine_associations
     install_user_config_fixer
     install_dxcore_patcher
     install_disk_pinner
@@ -1108,6 +1124,8 @@ $winepath_line
 export WINEPREFIX="$PREFIX"
 export WINEDEBUG=-all DXVK_LOG_LEVEL=none VKD3D_DEBUG=none
 $vk
+# Wine must not register file types: a double-click would open this prefix with the system's Wine
+export WINEDLLOVERRIDES="winemenubuilder.exe=d\${WINEDLLOVERRIDES:+;\$WINEDLLOVERRIDES}"
 # Is Wine already running in this prefix? Only its own wineserver counts, not one of a Proton game
 # (Wine names a wineserver's working directory after the prefix's device and inode).
 COLD=1; SERVER="\$(printf 'server-%x-%x' \$(stat -Lc '%d %i' "\$WINEPREFIX"))"
