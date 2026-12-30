@@ -293,6 +293,10 @@ rm -f ~/.local/bin/dxo-photolab ~/.local/share/applications/dxo-photolab.desktop
 
 ## Changes
 
+### 1.1.0-amd5 (2026-12-30)
+
+- New step `gpu-ui`: on AMD, PhotoLab's interface is drawn on the GPU (83 instead of 29 frames per second when moving an image at 100 %). To get it, close PhotoLab and run the script again with `--skip-system`.
+
 ### 1.1.0-amd4 (2026-12-30)
 
 - Launcher: the warm-up is no longer skipped when another Wine, such as a Proton game, is running.
