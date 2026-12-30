@@ -26,6 +26,7 @@ FONTTOOLS_VERSION="4.55.3"
 CECIL_VERSION="0.11.6"
 DXO_LANG="${DXO_LANG:-$(default_lang)}"
 DXO_DPI="${DXO_DPI:-}"                  # interface DPI (96 = 100 %, 144 = 150 %); unset: unchanged
+DXO_UI_GPU="${DXO_UI_GPU:-auto}"        # interface drawn on the GPU: 1, 0, auto (AMD only)
 
 # ---------------------------------------------------------------- options
 PREFIX="$HOME/.wine-dxo"
@@ -39,7 +40,7 @@ LIBDIR="$HOME/.local/share/dxo-photolab"
 WINE_DIR=""
 
 STEPS=(prefix dotnet48 vcrun2022 winetricks-misc photolab webview2 dxvk-vkd3d gpu-dxcore winml ui
-       tahoma multimon patch-bootstrap patch-codepack patch-dpi patch-mscms user-settings launcher)
+       gpu-ui tahoma multimon patch-bootstrap patch-codepack patch-dpi patch-mscms user-settings launcher)
 
 usage() {
     cat <<EOF
@@ -63,7 +64,8 @@ Usage: $0 [options]
 
 Variables: WINE_VERSION ($WINE_VERSION), VKD3D_VERSION ($VKD3D_VERSION),
            DXVK_VERSION ($DXVK_VERSION), DXO_LANG ($DXO_LANG),
-           DXO_DPI (${DXO_DPI:-unset}: interface DPI, e.g. 144 for 150 %)
+           DXO_DPI (${DXO_DPI:-unset}: interface DPI, e.g. 144 for 150 %),
+           DXO_UI_GPU ($DXO_UI_GPU: draw the interface on the GPU, 1, 0 or auto = AMD only)
 EOF
 }
 
@@ -254,7 +256,7 @@ install_local_wine() {
     rm -rf "$WINE_DIR"; mkdir -p "$(dirname "$WINE_DIR")"
     mv "$d/root/opt/wine-staging" "$WINE_DIR"
     rm -rf "$d"
-    rm -f "$MARK/patch-mscms.done"  # a fresh copy is unpatched
+    rm -f "$MARK/patch-mscms.done" "$MARK/gpu-ui.done"  # a fresh copy is unpatched
     grep -q "^wine-$WINE_VERSION\b" <<< "$("$WINE_DIR/bin/wine" --version 2>/dev/null || true)" \
         || die "private Wine doesn't run or reports the wrong version (try --system-wine)"
 }
@@ -540,8 +542,6 @@ step_winml() {
 }
 
 step_ui() {
-    # black menus: software rendering for the WPF interface (image processing stays on the GPU)
-    wreg 'HKCU\Software\Microsoft\Avalon.Graphics' /v DisableHWAcceleration /t REG_DWORD /d 1
     # font smoothing (ClearType RGB)
     local k='HKCU\Control Panel\Desktop'
     wreg "$k" /v FontSmoothing /t REG_SZ /d 2
@@ -583,6 +583,62 @@ PY
     wreg "$fk" /v "Segoe UI Semibold (TrueType)" /d seguisb.ttf
     wreg "$fk" /v "Segoe UI Light (TrueType)" /d segoeuil.ttf
     wreg "$fk" /v "Segoe UI Semilight (TrueType)" /d segoeuisl.ttf
+}
+
+step_gpu_ui() {
+    # WPF draws PhotoLab's interface, image included, on one CPU core or on the GPU. The GPU is
+    # several times faster when moving an image at 100 %, but menus are black under Wine
+    # (https://bugs.winehq.org/show_bug.cgi?id=60173): the window Wine creates for Direct3D covers
+    # what WPF draws in its layered windows. In the private Wine's winex11.so, layered windows are
+    # now rendered offscreen, as proposed there. Without that patch: software rendering.
+    # Image processing uses the GPU either way.
+    local gpu=$DXO_UI_GPU key='HKCU\Software\Microsoft\Avalon.Graphics'
+    if [[ "$gpu" == auto ]]; then  # only tested on AMD; same choice of card as in the launcher
+        gpu=1
+        [[ ! -f "${DXO_ICD_DIR:-/usr/share/vulkan/icd.d}/nvidia_icd.json" ]] || gpu=0
+    fi
+    if [[ "$gpu" == 1 && $USE_SYSTEM_WINE -eq 1 ]]; then
+        log "  not with --system-wine (only the private Wine is patched)"
+        gpu=0
+    fi
+    if [[ "$gpu" == 1 ]]; then
+        cat > "$WORK/patch_winex11.py" <<'PY'
+# needs_offscreen_rendering() in winex11.so: return TRUE for windows with WS_EX_LAYERED.
+# The addresses belong to one build, so the whole file must match.
+import hashlib, os, shutil, struct, sys
+so = sys.argv[1]
+d = bytearray(open(so, "rb").read())
+ORIGINAL = "a323c11d67ac19376100f905710731fd8bc835967199883d805376b6e9a0a211"  # WineHQ Staging 11.19, Ubuntu 26.04
+PATCHED = "8b90279c5bd53be030e440a8efbf9d25109230a626e7a86650d432967122d1cc"
+SITE, TRUE, FREE, CALL = 0x248C8, 0x248EA, 0x56BC0, 0xE830  # FREE: padding after the code
+def sha(): return hashlib.sha256(d).hexdigest()
+def rel(op, target, at): return op + struct.pack("<i", target - (at + len(op) + 4))
+if sha() == PATCHED:
+    print("  winex11.so already patched")
+    sys.exit(0)
+if sha() != ORIGINAL:
+    sys.exit("  winex11.so is from another Wine build")
+c = bytes.fromhex("ba0a000000" "48c7c6ecffffff" "4c89e7")  # NtUserGetWindowLongW(hwnd, GWL_EXSTYLE)
+c += rel(b"\xe8", CALL, FREE + len(c))
+c += bytes.fromhex("a900000800")                           # test eax, WS_EX_LAYERED
+c += rel(b"\x0f\x85", TRUE, FREE + len(c))                 # jne: return TRUE
+c += d[SITE:SITE + 5]                                      # the instruction replaced below
+c += rel(b"\xe9", SITE + 5, FREE + len(c))                 # back
+d[FREE:FREE + len(c)] = c
+d[SITE:SITE + 5] = rel(b"\xe9", FREE, SITE)
+if sha() != PATCHED:
+    sys.exit("  unexpected result, winex11.so left alone")
+shutil.copy2(so, so + ".orig")
+open(so + ".new", "wb").write(d)
+shutil.copymode(so, so + ".new")
+os.replace(so + ".new", so)
+print("  winex11.so patched")
+PY
+        python3 -I "$WORK/patch_winex11.py" "$WINE_DIR/lib/wine/x86_64-unix/winex11.so" \
+            || { warn "winex11.so not patched: the interface is drawn on the CPU, or menus would be black"; gpu=0; }
+    fi
+    wreg "$key" /v DisableHWAcceleration /t REG_DWORD /d "$((1 - gpu))"
+    log "  interface drawn on the $([[ $gpu -eq 1 ]] && echo GPU || echo CPU)"
 }
 
 step_tahoma() {
@@ -1236,6 +1292,7 @@ run_step dxvk-vkd3d      step_dxvk_vkd3d
 run_step gpu-dxcore      step_gpu_dxcore
 run_step winml           step_winml
 run_step ui              step_ui
+run_step gpu-ui          step_gpu_ui
 run_step tahoma          step_tahoma
 run_step multimon        step_multimon
 run_step patch-bootstrap step_patch_bootstrap
