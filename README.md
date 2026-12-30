@@ -226,7 +226,8 @@ The profile applies to all screens. Don't do this if your desktop already conver
 | `PATH=…/wine-11.19/bin:$PATH` | Use the private Wine copy (not with `--system-wine`). |
 | `VK_DRIVER_FILES=…/nvidia_icd.json` | Let Wine see only the NVIDIA card. Otherwise `llvmpipe` (a software GPU) is used by the AI engine. On laptops with two GPUs, this also hides the integrated one. |
 | `VK_DRIVER_FILES=…/radeon_icd.json`, `MESA_VK_DEVICE_SELECT=1002:…!` | The same for AMD: only Mesa's AMD driver, and of its GPUs only the chosen one. |
-| Warm-up | On a cold start, Wine gets 10 s to set up its drives before PhotoLab starts, or the folder list can stay empty. `DXO_WARMUP=5` changes the time. |
+| Warm-up | On a cold start (no Wine running in this prefix), Wine gets 10 s to set up its drives before PhotoLab starts, or the folder list can stay empty. `DXO_WARMUP=5` changes the time. |
+| `WINEDLLOVERRIDES=winemenubuilder.exe=d` | Keeps Wine from registering file types (`.xaml`, `.reg` and others). Its entries would open the files in PhotoLab's prefix with the system's Wine, which would convert the prefix. The step `launcher` removes entries that point to this prefix. |
 | `KRB5CCNAME=FILE:~/.wine-dxo/.no-kerberos-ccache` | Empty Kerberos cache (the file doesn't exist). With a valid Kerberos ticket (`klist`), Wine tries Kerberos for `host/localhost`, then the fallback to NTLM fails (`SEC_E_BUFFER_TOO_SMALL`): PhotoLab can't reach its export engine, and export hangs. Without a ticket, Wine uses NTLM directly. |
 | `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--no-sandbox --disable-gpu --disable-gpu-compositing"` | WebView2's browser crashes under Wine without these options. |
 | `fix-user-config.py` | Sets `UseWindowsMLAccelerationWhenAvailable=False` again at every start. |
@@ -290,6 +291,13 @@ rm -f ~/.local/bin/dxo-photolab ~/.local/share/applications/dxo-photolab.desktop
 ```
 
 ## Changes
+
+### 1.1.0-amd4 (2026-12-30)
+
+- Launcher: the warm-up is no longer skipped when another Wine, such as a Proton game, is running.
+- Launcher: Wine no longer registers file types, and entries that open PhotoLab's prefix are removed.
+
+To update: close PhotoLab, then `./install-dxo-photolab.sh --skip-system --redo launcher`.
 
 ### 1.1.0-amd3 (2026-12-27)
 
