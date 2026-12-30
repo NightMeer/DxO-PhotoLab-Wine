@@ -1108,7 +1108,12 @@ $winepath_line
 export WINEPREFIX="$PREFIX"
 export WINEDEBUG=-all DXVK_LOG_LEVEL=none VKD3D_DEBUG=none
 $vk
-COLD=1; pgrep -u "\$(id -u)" -x wineserver >/dev/null && COLD=
+# Is Wine already running in this prefix? Only its own wineserver counts, not one of a Proton game
+# (Wine names a wineserver's working directory after the prefix's device and inode).
+COLD=1; SERVER="\$(printf 'server-%x-%x' \$(stat -Lc '%d %i' "\$WINEPREFIX"))"
+for P in \$(pgrep -u "\$(id -u)" -x wineserver); do
+    case "\$(readlink "/proc/\$P/cwd")" in */"\$SERVER") COLD= ;; esac
+done
 # Kerberos: with a valid ticket, Wine's Kerberos -> NTLM negotiation fails
 # (SEC_E_BUFFER_TOO_SMALL) and export hangs. Empty cache: NTLM directly.
 export KRB5CCNAME="FILE:$PREFIX/.no-kerberos-ccache"
