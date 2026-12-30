@@ -243,6 +243,8 @@ Before each start, `pin-disk.py` sends a UDisks change signal, without any actua
 
 Always start PhotoLab with the launcher or its menu entry. `DXO_SKIP_DISK_CHECK=1 dxo-photolab` starts it without this check.
 
+If Wine reports `WINEHDISK`, its drive service has died while the Wine session stayed open. The launcher then restarts the session, unless PhotoLab is still running.
+
 The menu entry uses PhotoLab's own icon and `StartupWMClass=dxo.photolab.exe`, so the panel groups PhotoLab's windows under a pinned launcher.
 
 ## Updates
@@ -296,6 +298,7 @@ rm -f ~/.local/bin/dxo-photolab ~/.local/share/applications/dxo-photolab.desktop
 ### 1.1.0-amd5 (2026-12-30)
 
 - New step `gpu-ui`: on AMD, PhotoLab's interface is drawn on the GPU (83 instead of 29 frames per second when moving an image at 100 %). To get it, close PhotoLab and run the script again with `--skip-system`.
+- Launcher: if Wine's drive service has died ("Wine reports WINEHDISK"), the launcher restarts the Wine session instead of only showing an error. To get it, add `--redo launcher`.
 
 ### 1.1.0-amd4 (2026-12-30)
 
