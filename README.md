@@ -233,6 +233,8 @@ Before each start, `pin-disk.py` sends a UDisks change signal, without any actua
 
 Always start PhotoLab with the launcher or its menu entry. `DXO_SKIP_DISK_CHECK=1 dxo-photolab` starts it without this check.
 
+If Wine reports `WINEHDISK`, its drive service has died while the Wine session stayed open. The launcher then restarts the session, unless PhotoLab is still running.
+
 The menu entry uses PhotoLab's own icon and `StartupWMClass=dxo.photolab.exe`, so the panel groups PhotoLab's windows under a pinned launcher.
 
 ## Updates

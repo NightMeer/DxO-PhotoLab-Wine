@@ -1208,7 +1208,16 @@ if [ -f "\$SRC" ] && [ "\$(sha256sum < "\$SRC")" != "\$(cat "$LIBDIR/dxcore.src.
     fi
 fi
 # Several disks: make Wine report the one C: is on, or PhotoLab's licence ID can change.
-if [ -z "\$DXO_SKIP_DISK_CHECK" ] && ! MSG="\$(python3 -I "$LIBDIR/pin-disk.py" "\$WINEPREFIX" 2>&1)"; then
+disk_ok() { [ -n "\$DXO_SKIP_DISK_CHECK" ] || MSG="\$(python3 -I "$LIBDIR/pin-disk.py" "\$WINEPREFIX" 2>&1)"; }
+disk_ok; OK=\$?
+# Wine's drive service can die while its session stays open (Edge's updater keeps it open after
+# PhotoLab is closed). Wine then reports WINEHDISK until the session is restarted. Only do that
+# if nothing of PhotoLab is running.
+if [ "\$OK" != 0 ] && [ -z "\$COLD" ] && ! pgrep -u "\$(id -u)" -f 'DxO.*\.exe' >/dev/null; then
+    wineserver -k; timeout 20 wineserver -w; COLD=1
+    disk_ok; OK=\$?
+fi
+if [ "\$OK" != 0 ]; then
     MSG="PhotoLab was not started, because it would ask to be activated again.
 
 \$MSG
